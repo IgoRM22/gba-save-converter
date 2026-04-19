@@ -1,0 +1,14 @@
+# PyInstaller
+build/
+dist/
+*.spec
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Saves de teste (não commitar saves pessoais)
+*.sav
+*.eps
+*.srm
