@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """
-GBA Save Converter — gpSP (.sav) ↔ VBAnext (.eps)
-Interface gráfica com drag & drop
+GBA Save Converter — gpSP (.sav) <-> VBAnext (.eps)
+Based on gbaconv.c from libretro/vba-next
 """
 
 import os
-import sys
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import filedialog
 
-# ── Lógica de conversão ────────────────────────────────────────────────────────
+# ── Conversion logic ──────────────────────────────────────────────────────────
 
 SRM_SIZE = 0x20000 + 0x2000  # 139264 bytes
 
@@ -23,7 +22,7 @@ SAVE_TYPES = {
 
 
 def detect_type(data: bytes) -> str:
-    return SAVE_TYPES.get(len(data), f"Desconhecido ({len(data)} bytes)")
+    return SAVE_TYPES.get(len(data), f"Unknown ({len(data)} bytes)")
 
 
 def sav_to_eps(data: bytes) -> bytes:
@@ -40,13 +39,13 @@ def sav_to_eps(data: bytes) -> bytes:
     elif size == 0x20000:
         buf[0:0x20000] = data
     else:
-        raise ValueError(f"Tamanho não suportado: {size} bytes")
+        raise ValueError(f"Unsupported save size: {size} bytes")
     return bytes(buf)
 
 
 def eps_to_sav(data: bytes) -> bytes:
     if len(data) != SRM_SIZE:
-        raise ValueError(f"Arquivo .eps inválido: esperado {SRM_SIZE} bytes, encontrado {len(data)}")
+        raise ValueError(f"Invalid .eps file: expected {SRM_SIZE} bytes, got {len(data)}")
 
     def has_data(start, end):
         return any(b != 0xFF for b in data[start:end])
@@ -62,10 +61,10 @@ def eps_to_sav(data: bytes) -> bytes:
     if has_data(0x20000, SRM_SIZE):
         return data[0x20000:SRM_SIZE]
 
-    raise ValueError("Não foi possível detectar o tipo de save no arquivo .eps")
+    raise ValueError("Could not detect save type in .eps file")
 
 
-# ── Interface gráfica ──────────────────────────────────────────────────────────
+# ── UI ────────────────────────────────────────────────────────────────────────
 
 DARK_BG    = "#1e1e2e"
 PANEL_BG   = "#2a2a3e"
@@ -76,7 +75,6 @@ TEXT_DIM   = "#94a3b8"
 SUCCESS    = "#22c55e"
 ERROR      = "#ef4444"
 BORDER     = "#3f3f5a"
-DROP_BG    = "#252538"
 
 
 class App(tk.Tk):
@@ -86,29 +84,25 @@ class App(tk.Tk):
         self.resizable(False, False)
         self.configure(bg=DARK_BG)
 
-        # Centraliza na tela
-        w, h = 520, 500
+        w, h = 500, 380
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
         self.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
 
-        self._input_path = tk.StringVar()
+        self._input_path  = tk.StringVar()
         self._output_path = tk.StringVar()
-        self._mode = tk.StringVar(value="sav→eps")
+        self._mode        = tk.StringVar(value="sav>eps")
         self._status_text = tk.StringVar(value="")
 
         self._build_ui()
-        self._enable_drop()
-
-    # ── construção da UI ───────────────────────────────────────────────────
 
     def _build_ui(self):
-        PX = 20  # padding horizontal padrão
+        PX = 24
 
-        # Cabeçalho
-        header = tk.Frame(self, bg=ACCENT, height=6)
-        header.pack(fill="x")
+        # Top accent bar
+        tk.Frame(self, bg=ACCENT, height=6).pack(fill="x")
 
+        # Title
         tk.Label(
             self, text="GBA Save Converter",
             font=("Segoe UI", 15, "bold"),
@@ -116,176 +110,120 @@ class App(tk.Tk):
         ).pack(pady=(18, 2))
 
         tk.Label(
-            self, text="gpSP  ↔  VBAnext",
+            self, text="gpSP  \u2194  VBAnext",
             font=("Segoe UI", 9),
             bg=DARK_BG, fg=TEXT_DIM,
-        ).pack(pady=(0, 14))
+        ).pack(pady=(0, 16))
 
-        # Seletor de modo
+        # Mode selector
         mode_frame = tk.Frame(self, bg=DARK_BG)
-        mode_frame.pack(padx=PX, fill="x", pady=(0, 12))
+        mode_frame.pack(padx=PX, fill="x", pady=(0, 16))
 
-        tk.Label(mode_frame, text="Modo:", font=("Segoe UI", 9),
-                 bg=DARK_BG, fg=TEXT_DIM).pack(side="left", padx=(0, 8))
+        tk.Label(mode_frame, text="Mode:", font=("Segoe UI", 9),
+                 bg=DARK_BG, fg=TEXT_DIM).pack(side="left", padx=(0, 10))
 
-        for text, val in [("gpSP → VBAnext  (.sav → .eps)", "sav→eps"),
-                          ("VBAnext → gpSP  (.eps → .sav)", "eps→sav")]:
-            rb = tk.Radiobutton(
+        for text, val in [("gpSP \u2192 VBAnext  (.sav \u2192 .eps)", "sav>eps"),
+                          ("VBAnext \u2192 gpSP  (.eps \u2192 .sav)", "eps>sav")]:
+            tk.Radiobutton(
                 mode_frame, text=text, variable=self._mode, value=val,
                 font=("Segoe UI", 9), bg=DARK_BG, fg=TEXT_MAIN,
                 selectcolor=PANEL_BG, activebackground=DARK_BG,
                 activeforeground=TEXT_MAIN,
                 command=self._on_mode_change,
-            )
-            rb.pack(side="left", padx=4)
+            ).pack(side="left", padx=4)
 
-        # Zona de drop
-        self._drop_frame = tk.Frame(
-            self, bg=DROP_BG, highlightbackground=BORDER,
-            highlightthickness=2, cursor="hand2",
+        # Input file row
+        self._build_file_row(
+            label="Input file:", var=self._input_path,
+            btn_text="Browse\u2026", cmd=self._browse_input, px=PX,
         )
-        self._drop_frame.pack(padx=PX, fill="x", ipady=18, pady=(0, 14))
 
-        self._drop_icon = tk.Label(
-            self._drop_frame, text="⬇", font=("Segoe UI", 22),
-            bg=DROP_BG, fg=ACCENT,
+        # Output file row
+        self._build_file_row(
+            label="Save as:", var=self._output_path,
+            btn_text="Browse\u2026", cmd=self._browse_output, px=PX,
         )
-        self._drop_icon.pack()
 
-        self._drop_label = tk.Label(
-            self._drop_frame,
-            text="Arraste um arquivo .sav aqui\nou clique para selecionar",
-            font=("Segoe UI", 10), bg=DROP_BG, fg=TEXT_DIM,
-            justify="center",
-        )
-        self._drop_label.pack()
-
-        self._drop_fname = tk.Label(
-            self._drop_frame, text="",
-            font=("Segoe UI", 9, "bold"), bg=DROP_BG, fg=TEXT_MAIN,
-        )
-        self._drop_fname.pack()
-
-        for widget in (self._drop_frame, self._drop_icon, self._drop_label, self._drop_fname):
-            widget.bind("<Button-1>", lambda _: self._browse_input())
-            widget.bind("<Enter>", lambda _: self._drop_frame.config(highlightbackground=ACCENT))
-            widget.bind("<Leave>", lambda _: self._drop_frame.config(highlightbackground=BORDER))
-
-        # Arquivo de saída
-        out_frame = tk.Frame(self, bg=DARK_BG)
-        out_frame.pack(padx=PX, fill="x", pady=(0, 14))
-
-        tk.Label(out_frame, text="Salvar em:", font=("Segoe UI", 9),
-                 bg=DARK_BG, fg=TEXT_DIM).pack(anchor="w")
-
-        out_row = tk.Frame(out_frame, bg=DARK_BG)
-        out_row.pack(fill="x", pady=(4, 0))
-
-        self._out_entry = tk.Entry(
-            out_row, textvariable=self._output_path,
-            font=("Segoe UI", 9), bg=PANEL_BG, fg=TEXT_MAIN,
-            insertbackground=TEXT_MAIN, relief="flat",
-            highlightbackground=BORDER, highlightthickness=1,
-        )
-        self._out_entry.pack(side="left", fill="x", expand=True, ipady=5, padx=(0, 6))
-
-        tk.Button(
-            out_row, text="…", font=("Segoe UI", 9), bg=PANEL_BG,
-            fg=TEXT_MAIN, relief="flat", cursor="hand2", padx=8,
-            command=self._browse_output,
-            activebackground=BORDER, activeforeground=TEXT_MAIN,
-        ).pack(side="left")
-
-        # Botão converter
+        # Convert button
         self._btn = tk.Button(
-            self, text="Converter",
+            self, text="Convert",
             font=("Segoe UI", 11, "bold"),
             bg=ACCENT, fg="white", relief="flat",
             cursor="hand2", pady=10,
             command=self._convert,
             activebackground=ACCENT_HOV, activeforeground="white",
         )
-        self._btn.pack(padx=PX, fill="x", pady=(0, 14))
+        self._btn.pack(padx=PX, fill="x", pady=(8, 0))
         self._btn.bind("<Enter>", lambda _: self._btn.config(bg=ACCENT_HOV))
         self._btn.bind("<Leave>", lambda _: self._btn.config(bg=ACCENT))
 
-        # Status
+        # Status label
         self._status_lbl = tk.Label(
             self, textvariable=self._status_text,
             font=("Segoe UI", 9), bg=DARK_BG, fg=TEXT_DIM,
-            wraplength=460, justify="center",
+            wraplength=450, justify="center",
         )
-        self._status_lbl.pack(padx=PX, pady=(0, 10))
+        self._status_lbl.pack(padx=PX, pady=(10, 0))
 
-        # Rodapé
+        # Footer
         tk.Label(
-            self, text="Baseado em gbaconv.c · libretro/vba-next",
+            self, text="Based on gbaconv.c \u00b7 libretro/vba-next",
             font=("Segoe UI", 8), bg=DARK_BG, fg=TEXT_DIM,
-        ).pack(side="bottom", pady=8)
+        ).pack(side="bottom", pady=10)
 
-    # ── drag & drop (Windows) ──────────────────────────────────────────────
+    def _build_file_row(self, label, var, btn_text, cmd, px):
+        frame = tk.Frame(self, bg=DARK_BG)
+        frame.pack(padx=px, fill="x", pady=(0, 10))
 
-    def _enable_drop(self):
-        try:
-            from tkinterdnd2 import DND_FILES
-            self.drop_target_register(DND_FILES)
-            self.dnd_bind("<<Drop>>", self._on_drop)
-            self._drop_label.config(
-                text="Arraste um arquivo .sav aqui\nou clique para selecionar"
-            )
-        except Exception:
-            pass  # tkinterdnd2 não instalado — funciona só com browse
+        tk.Label(frame, text=label, font=("Segoe UI", 9),
+                 bg=DARK_BG, fg=TEXT_DIM).pack(anchor="w")
 
-    def _on_drop(self, event):
-        path = event.data.strip().strip("{}")
-        self._set_input(path)
+        row = tk.Frame(frame, bg=DARK_BG)
+        row.pack(fill="x", pady=(4, 0))
 
-    # ── lógica de UI ──────────────────────────────────────────────────────
+        tk.Entry(
+            row, textvariable=var,
+            font=("Segoe UI", 9), bg=PANEL_BG, fg=TEXT_MAIN,
+            insertbackground=TEXT_MAIN, relief="flat",
+            highlightbackground=BORDER, highlightthickness=1,
+        ).pack(side="left", fill="x", expand=True, ipady=5, padx=(0, 6))
+
+        tk.Button(
+            row, text=btn_text, font=("Segoe UI", 9),
+            bg=PANEL_BG, fg=TEXT_MAIN, relief="flat",
+            cursor="hand2", padx=10, command=cmd,
+            activebackground=BORDER, activeforeground=TEXT_MAIN,
+        ).pack(side="left")
+
+    # ── event handlers ────────────────────────────────────────────────────────
 
     def _on_mode_change(self):
-        mode = self._mode.get()
-        ext = ".sav" if mode == "sav→eps" else ".eps"
-        self._drop_icon.config(text="⬇")
-        self._drop_label.config(
-            text=f"Arraste um arquivo {ext} aqui\nou clique para selecionar"
-        )
-        self._drop_fname.config(text="")
         self._input_path.set("")
         self._output_path.set("")
         self._set_status("", "")
 
     def _browse_input(self):
         mode = self._mode.get()
-        ext = ".sav" if mode == "sav→eps" else ".eps"
-        filetypes = [(f"Arquivos GBA ({ext})", f"*{ext}"), ("Todos os arquivos", "*.*")]
-        path = filedialog.askopenfilename(filetypes=filetypes)
+        ext = ".sav" if mode == "sav>eps" else ".eps"
+        path = filedialog.askopenfilename(
+            filetypes=[(f"GBA save ({ext})", f"*{ext}"), ("All files", "*.*")]
+        )
         if path:
-            self._set_input(path)
+            self._input_path.set(path)
+            ext_out = ".eps" if mode == "sav>eps" else ".sav"
+            self._output_path.set(os.path.splitext(path)[0] + ext_out)
+            self._set_status("", "")
 
     def _browse_output(self):
         mode = self._mode.get()
-        ext = ".eps" if mode == "sav→eps" else ".sav"
-        filetypes = [(f"Arquivos GBA ({ext})", f"*{ext}"), ("Todos os arquivos", "*.*")]
+        ext = ".eps" if mode == "sav>eps" else ".sav"
         path = filedialog.asksaveasfilename(
-            defaultextension=ext, filetypes=filetypes,
+            defaultextension=ext,
+            filetypes=[(f"GBA save ({ext})", f"*{ext}"), ("All files", "*.*")],
             initialfile=os.path.basename(self._output_path.get() or ""),
         )
         if path:
             self._output_path.set(path)
-
-    def _set_input(self, path: str):
-        self._input_path.set(path)
-        fname = os.path.basename(path)
-        self._drop_fname.config(text=fname)
-        self._drop_label.config(text="Arquivo selecionado:")
-        self._drop_icon.config(text="📄")
-
-        # Sugere caminho de saída automaticamente
-        mode = self._mode.get()
-        ext_out = ".eps" if mode == "sav→eps" else ".sav"
-        out = os.path.splitext(path)[0] + ext_out
-        self._output_path.set(out)
-        self._set_status("", "")
 
     def _set_status(self, msg: str, color: str):
         self._status_text.set(msg)
@@ -296,13 +234,13 @@ class App(tk.Tk):
         out = self._output_path.get().strip()
 
         if not inp:
-            self._set_status("⚠  Selecione um arquivo de entrada primeiro.", ERROR)
+            self._set_status("\u26a0  Select an input file first.", ERROR)
             return
         if not out:
-            self._set_status("⚠  Defina o caminho de saída.", ERROR)
+            self._set_status("\u26a0  Set an output path.", ERROR)
             return
         if not os.path.exists(inp):
-            self._set_status("⚠  Arquivo de entrada não encontrado.", ERROR)
+            self._set_status("\u26a0  Input file not found.", ERROR)
             return
 
         try:
@@ -310,39 +248,28 @@ class App(tk.Tk):
                 data = f.read()
 
             mode = self._mode.get()
-            if mode == "sav→eps":
+            if mode == "sav>eps":
                 result = sav_to_eps(data)
-                tipo = detect_type(data)
+                save_type = detect_type(data)
             else:
                 result = eps_to_sav(data)
-                tipo = detect_type(result)
+                save_type = detect_type(result)
 
             with open(out, "wb") as f:
                 f.write(result)
 
             self._set_status(
-                f"✔  Convertido com sucesso!\n"
-                f"Tipo: {tipo}   |   "
-                f"Entrada: {len(data):,} B   →   Saída: {len(result):,} B",
+                f"\u2714  Converted successfully!\n"
+                f"Type: {save_type}   |   "
+                f"Input: {len(data):,} B  \u2192  Output: {len(result):,} B",
                 SUCCESS,
             )
         except Exception as e:
-            self._set_status(f"✘  Erro: {e}", ERROR)
+            self._set_status(f"\u2718  Error: {e}", ERROR)
 
 
-# ── entrada ───────────────────────────────────────────────────────────────────
+# ── entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    # Tenta carregar tkinterdnd2 para drag & drop nativo
-    try:
-        from tkinterdnd2 import TkinterDnD
-        root_cls = TkinterDnD.Tk
-    except ImportError:
-        root_cls = tk.Tk
-
-    # Substitui a classe base dinamicamente se necessário
-    if root_cls is not tk.Tk:
-        App.__bases__ = (root_cls,)
-
     app = App()
     app.mainloop()
